@@ -1,0 +1,858 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="description" content="Inventario y pedidos de cápsulas de café — Oficina" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Café Oficina" />
+  <title>Inventario Café — Oficina</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          animation: {
+            'panic': 'panic-blink 1s ease-in-out infinite',
+          },
+          keyframes: {
+            'panic-blink': {
+              '0%, 100%': { opacity: '1', boxShadow: '0 0 0 0 rgba(239, 68, 68, 0.6)' },
+              '50%': { opacity: '0.92', boxShadow: '0 0 24px 4px rgba(239, 68, 68, 0.45)' },
+            },
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    @keyframes panic-blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.88; }
+    }
+    .animate-panic-border {
+      animation: panic-blink 1s ease-in-out infinite;
+    }
+    /* Oculta flechas/stepper del input number (Chrome, Safari, Edge) */
+    .caps-stock-input::-webkit-outer-spin-button,
+    .caps-stock-input::-webkit-inner-spin-button {
+      -webkit-appearance: none;
+      margin: 0;
+    }
+    .caps-stock-input {
+      -moz-appearance: textfield;
+      appearance: textfield;
+    }
+  </style>
+  <!-- Manifiesto PWA (data URI) para “Agregar a pantalla de inicio” -->
+  <link rel="manifest" id="app-manifest" />
+  <link rel="apple-touch-icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect fill='%231e293b' width='192' height='192' rx='32'/%3E%3Ctext x='96' y='120' font-size='72' text-anchor='middle'%3E☕%3C/text%3E%3C/svg%3E" />
+</head>
+<body class="min-h-screen bg-slate-900 text-slate-100 antialiased pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+  <div id="app" class="mx-auto max-w-lg px-4 py-6">
+    <div
+      id="toast-email-success"
+      role="status"
+      aria-live="polite"
+      class="pointer-events-none fixed left-1/2 top-4 z-[100] hidden w-[min(100%-2rem,24rem)] -translate-x-1/2 rounded-xl border border-emerald-500/80 bg-emerald-950/95 px-4 py-3 text-center text-sm font-semibold text-emerald-100 shadow-lg shadow-emerald-900/40"
+    >
+      Correo enviado con éxito
+    </div>
+    <!-- Pantalla principal -->
+    <div id="view-main">
+      <header class="mb-8 text-center">
+        <p class="text-amber-400/90 text-sm font-medium tracking-wide uppercase mb-1">Inventario</p>
+        <h1 class="text-2xl sm:text-3xl font-bold text-white tracking-tight">Cápsulas de café</h1>
+        <p class="text-slate-400 text-sm mt-2">Toca + / − o escribe la cantidad. El pedido se envía por correo.</p>
+      </header>
+
+      <button
+        type="button"
+        id="btn-open-add"
+        class="mb-6 w-full min-h-[52px] rounded-xl border-2 border-amber-500/60 bg-amber-500/10 hover:bg-amber-500/20 active:bg-amber-500/25 text-amber-100 font-semibold text-base px-4 py-3 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:ring-offset-2 focus:ring-offset-slate-900"
+      >
+        + Agregar nuevo sabor
+      </button>
+
+      <section aria-label="Productos" class="space-y-5" id="cards-root"></section>
+
+      <footer class="mt-10 pt-6 border-t border-slate-700/80 text-center text-xs text-slate-500">
+        Datos guardados en este dispositivo. Para instalar: menú del navegador → Añadir a inicio.
+      </footer>
+    </div>
+
+    <!-- Alta de nuevo sabor -->
+    <div id="view-add" class="hidden">
+      <button
+        type="button"
+        id="btn-back-main"
+        class="mb-6 flex w-full min-h-[52px] items-center justify-center gap-2 rounded-xl bg-slate-800 hover:bg-slate-700 active:bg-slate-600 text-slate-100 font-semibold text-base px-4 py-3 focus:outline-none focus:ring-2 focus:ring-slate-400 focus:ring-offset-2 focus:ring-offset-slate-900"
+      >
+        <span aria-hidden="true">←</span> Volver al inicio
+      </button>
+
+      <div class="rounded-2xl border border-slate-700 bg-slate-800/50 p-5">
+        <h2 id="form-heading" class="text-xl font-bold text-white mb-1">Nuevo sabor</h2>
+        <p id="form-subtitle" class="text-slate-400 text-sm mb-6">Completa los datos del producto. Se guardan en este dispositivo.</p>
+
+        <form id="form-add-product" class="space-y-5">
+          <input type="hidden" id="edit-product-id" name="editId" value="" />
+          <div>
+            <label for="new-name" class="block text-sm font-medium text-slate-300 mb-2">Nombre del producto / sabor</label>
+            <input
+              id="new-name"
+              name="name"
+              type="text"
+              required
+              autocomplete="off"
+              placeholder="Ej. Nespresso Ristretto (10 unidades)"
+              class="w-full min-h-[48px] rounded-xl border border-slate-600 bg-slate-900 px-4 py-3 text-base text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+            />
+          </div>
+          <div>
+            <label for="new-price" class="block text-sm font-medium text-slate-300 mb-2">Precio</label>
+            <input
+              id="new-price"
+              name="price"
+              type="text"
+              required
+              inputmode="decimal"
+              placeholder="Ej. $1,190.00 o 1190"
+              class="w-full min-h-[48px] rounded-xl border border-slate-600 bg-slate-900 px-4 py-3 text-base text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+            />
+          </div>
+          <div>
+            <label for="new-amazon" class="block text-sm font-medium text-slate-300 mb-2">Enlace de Amazon <span class="text-slate-500 font-normal">(opcional)</span></label>
+            <input
+              id="new-amazon"
+              name="amazon"
+              type="text"
+              inputmode="url"
+              autocomplete="off"
+              placeholder="https://www.amazon.com.mx/..."
+              class="w-full min-h-[48px] rounded-xl border border-slate-600 bg-slate-900 px-4 py-3 text-base text-white placeholder:text-slate-500 focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+            />
+          </div>
+          <div id="wrap-new-stock">
+            <label for="new-stock" class="block text-sm font-medium text-slate-300 mb-2">Stock inicial (cápsulas)</label>
+            <input
+              id="new-stock"
+              name="stock"
+              type="number"
+              min="0"
+              step="1"
+              value="30"
+              class="w-full min-h-[48px] rounded-xl border border-slate-600 bg-slate-900 px-4 py-3 text-base text-white focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40"
+            />
+          </div>
+          <p id="form-add-error" class="hidden text-sm text-red-400" role="alert"></p>
+          <button
+            type="submit"
+            id="form-submit-btn"
+            class="w-full min-h-[52px] rounded-xl bg-amber-600 hover:bg-amber-500 active:bg-amber-700 text-slate-900 font-bold text-base px-4 py-3 focus:outline-none focus:ring-2 focus:ring-amber-300 focus:ring-offset-2 focus:ring-offset-slate-900"
+          >
+            Guardar producto
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    (function () {
+      var STORAGE_KEY = 'cafe-oficina-inventario-v1';
+      var STORAGE_VERSION = 4;
+      var DEFAULT_STOCK = 30;
+      /** Por encima de esto: OK (verde). Hasta aquí (incl.): bajo stock (naranja) si aún > CRITICAL_MAX. */
+      var WARN_MAX = 40;
+      /** Hasta aquí (incl.): crítico (rojo), 20 → 0. */
+      var CRITICAL_MAX = 20;
+
+      var DEFAULT_PRODUCTS = [
+        {
+          id: 'mm-colombian',
+          name: "Member's Mark Colombian Supremo (40.56 oz)",
+          priceLabel: '$1,190.00',
+        },
+        {
+          id: 'ks-medium',
+          name: 'Kirkland Signature Medium Blend (120 unidades)',
+          priceLabel: '$1,320.00',
+        },
+        {
+          id: 'ks-organic',
+          name: 'Kirkland Signature Organic House (120 unidades)',
+          priceLabel: '$1,348.00',
+        },
+        {
+          id: 'mm-french',
+          name: "Member's Mark French Roast (100 unidades)",
+          priceLabel: '$1,090.00',
+        },
+      ];
+
+      function loadState() {
+        try {
+          var raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return null;
+          var data = JSON.parse(raw);
+          if (
+            data &&
+            (data.v === 3 || data.v === 4) &&
+            data.stocks &&
+            Array.isArray(data.customProducts)
+          ) {
+            return {
+              stocks: data.stocks,
+              customProducts: data.customProducts.map(function (c) {
+                return {
+                  id: c.id,
+                  name: c.name,
+                  priceLabel: c.priceLabel,
+                  amazonUrl: c.amazonUrl != null ? String(c.amazonUrl) : '',
+                };
+              }),
+              defaultOverrides: data.defaultOverrides && typeof data.defaultOverrides === 'object'
+                ? data.defaultOverrides
+                : {},
+              removedDefaultIds: Array.isArray(data.removedDefaultIds)
+                ? data.removedDefaultIds.slice()
+                : [],
+            };
+          }
+          if (data && data.v === 2 && data.stocks && Array.isArray(data.customProducts)) {
+            return {
+              stocks: data.stocks,
+              customProducts: data.customProducts.map(function (c) {
+                return {
+                  id: c.id,
+                  name: c.name,
+                  priceLabel: c.priceLabel,
+                  amazonUrl: c.amazonUrl != null ? String(c.amazonUrl) : '',
+                };
+              }),
+              defaultOverrides: {},
+              removedDefaultIds: [],
+            };
+          }
+          if (data && typeof data === 'object' && data.v == null) {
+            var legacy = true;
+            for (var k in data) {
+              if (typeof data[k] !== 'number') {
+                legacy = false;
+                break;
+              }
+            }
+            if (legacy)
+              return {
+                stocks: data,
+                customProducts: [],
+                defaultOverrides: {},
+                removedDefaultIds: [],
+              };
+          }
+        } catch (e) {}
+        return null;
+      }
+
+      function saveState() {
+        try {
+          localStorage.setItem(
+            STORAGE_KEY,
+            JSON.stringify({
+              v: STORAGE_VERSION,
+              stocks: stocks,
+              customProducts: customProducts,
+              defaultOverrides: defaultOverrides,
+              removedDefaultIds: removedDefaultIds,
+            })
+          );
+        } catch (e) {}
+      }
+
+      var loaded = loadState();
+      var customProducts = loaded && loaded.customProducts ? loaded.customProducts : [];
+      var defaultOverrides = loaded && loaded.defaultOverrides ? loaded.defaultOverrides : {};
+      var removedDefaultIds = loaded && loaded.removedDefaultIds ? loaded.removedDefaultIds.slice() : [];
+      var stocks = {};
+
+      function getAllProducts() {
+        var hidden = {};
+        removedDefaultIds.forEach(function (rid) {
+          hidden[rid] = true;
+        });
+        var visibleDefaults = DEFAULT_PRODUCTS.filter(function (d) {
+          return !hidden[d.id];
+        });
+        return visibleDefaults.concat(customProducts);
+      }
+
+      function initStocks() {
+        var saved = loaded && loaded.stocks ? loaded.stocks : null;
+        getAllProducts().forEach(function (p) {
+          stocks[p.id] =
+            saved && typeof saved[p.id] === 'number' && saved[p.id] >= 0
+              ? saved[p.id]
+              : DEFAULT_STOCK;
+        });
+      }
+
+      initStocks();
+
+      function normalizePriceLabel(input) {
+        var s = String(input).trim();
+        if (!s) return '';
+        if (s.charAt(0) === '$') return s;
+        var num = parseFloat(String(s).replace(/[^0-9.]/g, ''));
+        if (isNaN(num)) return '$' + s;
+        return (
+          '$' +
+          num.toLocaleString('en-US', {
+            minimumFractionDigits: 2,
+            maximumFractionDigits: 2,
+          })
+        );
+      }
+
+      function showView(name) {
+        var main = document.getElementById('view-main');
+        var add = document.getElementById('view-add');
+        if (!main || !add) return;
+        if (name === 'add') {
+          main.classList.add('hidden');
+          add.classList.remove('hidden');
+        } else {
+          add.classList.add('hidden');
+          main.classList.remove('hidden');
+        }
+      }
+
+      function generateCustomId() {
+        return 'custom-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8);
+      }
+
+      function isDefaultProductId(id) {
+        return DEFAULT_PRODUCTS.some(function (d) {
+          return d.id === id;
+        });
+      }
+
+      function getResolvedProduct(id) {
+        var def = DEFAULT_PRODUCTS.find(function (d) {
+          return d.id === id;
+        });
+        var cust = customProducts.find(function (c) {
+          return c.id === id;
+        });
+        var base = def || cust;
+        if (!base) return null;
+        if (cust && !def) {
+          return {
+            id: id,
+            name: cust.name,
+            priceLabel: cust.priceLabel,
+            amazonUrl: cust.amazonUrl != null ? String(cust.amazonUrl).trim() : '',
+          };
+        }
+        var o = defaultOverrides[id] || {};
+        return {
+          id: id,
+          name: o.name != null ? o.name : base.name,
+          priceLabel: o.priceLabel != null ? o.priceLabel : base.priceLabel,
+          amazonUrl: o.amazonUrl != null ? String(o.amazonUrl).trim() : '',
+        };
+      }
+
+      function normalizeAmazonUrl(input) {
+        var s = String(input != null ? input : '').trim();
+        if (!s) return '';
+        if (/^https?:\/\//i.test(s)) return s;
+        if (/^www\./i.test(s)) return 'https://' + s;
+        if (/^amazon\./i.test(s)) return 'https://' + s;
+        return s;
+      }
+
+      function saveProductFields(id, name, priceLabel, amazonUrl) {
+        var url = normalizeAmazonUrl(amazonUrl);
+        if (isDefaultProductId(id)) {
+          defaultOverrides[id] = {
+            name: name,
+            priceLabel: priceLabel,
+            amazonUrl: url,
+          };
+        } else {
+          for (var i = 0; i < customProducts.length; i++) {
+            if (customProducts[i].id === id) {
+              customProducts[i] = {
+                id: id,
+                name: name,
+                priceLabel: priceLabel,
+                amazonUrl: url,
+              };
+              break;
+            }
+          }
+        }
+        saveState();
+      }
+
+      function deleteProduct(id, displayName) {
+        if (!confirm('¿Eliminar "' + displayName + '" de la lista?')) return;
+        if (isDefaultProductId(id)) {
+          if (removedDefaultIds.indexOf(id) === -1) removedDefaultIds.push(id);
+          delete stocks[id];
+          delete defaultOverrides[id];
+        } else {
+          customProducts = customProducts.filter(function (c) {
+            return c.id !== id;
+          });
+          delete stocks[id];
+        }
+        saveState();
+        render();
+      }
+
+      function trashIconSvg() {
+        return (
+          '<svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
+            '<path stroke-linecap="round" stroke-linejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />' +
+          '</svg>'
+        );
+      }
+
+      function cartIconSvg() {
+        return (
+          '<svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
+            '<path stroke-linecap="round" stroke-linejoin="round" d="M3 3h2l.4 2M7 13h10l4-8H5.4M7 13L5.4 5M7 13l-2.293 2.293c-.63.63-.184 1.707.707 1.707H17m0 0a2 2 0 100 4 2 2 0 000-4zm-8 2a2 2 0 11-4 0 2 2 0 014 0z" />' +
+          '</svg>'
+        );
+      }
+
+      function openProductForm(mode, productId) {
+        var heading = document.getElementById('form-heading');
+        var subtitle = document.getElementById('form-subtitle');
+        var editIdEl = document.getElementById('edit-product-id');
+        var wrapStock = document.getElementById('wrap-new-stock');
+        var submitBtn = document.getElementById('form-submit-btn');
+        var form = document.getElementById('form-add-product');
+        var err = document.getElementById('form-add-error');
+        if (err) {
+          err.classList.add('hidden');
+          err.textContent = '';
+        }
+        if (mode === 'edit' && productId) {
+          var rp = getResolvedProduct(productId);
+          if (!rp) return;
+          if (heading) heading.textContent = 'Editar sabor';
+          if (subtitle) subtitle.textContent = 'Modifica nombre, precio o enlace de Amazon.';
+          if (editIdEl) editIdEl.value = productId;
+          if (wrapStock) wrapStock.classList.add('hidden');
+          if (submitBtn) submitBtn.textContent = 'Guardar cambios';
+          var nEl = document.getElementById('new-name');
+          var pEl = document.getElementById('new-price');
+          var aEl = document.getElementById('new-amazon');
+          if (nEl) nEl.value = rp.name;
+          if (pEl) pEl.value = rp.priceLabel;
+          if (aEl) aEl.value = rp.amazonUrl || '';
+        } else {
+          if (heading) heading.textContent = 'Nuevo sabor';
+          if (subtitle) subtitle.textContent = 'Completa los datos del producto. Se guardan en este dispositivo.';
+          if (editIdEl) editIdEl.value = '';
+          if (wrapStock) wrapStock.classList.remove('hidden');
+          if (submitBtn) submitBtn.textContent = 'Guardar producto';
+          if (form) form.reset();
+          var stockEl = document.getElementById('new-stock');
+          if (stockEl) stockEl.value = '30';
+        }
+        showView('add');
+        var nameEl = document.getElementById('new-name');
+        if (nameEl) nameEl.focus();
+      }
+
+      function stockAlertClass(n) {
+        if (n <= CRITICAL_MAX) return 'panic';
+        if (n <= WARN_MAX) return 'warn';
+        return 'ok';
+      }
+
+      function cardShellClasses(alert) {
+        if (alert === 'panic')
+          return 'border-2 border-red-500 bg-red-950/40 shadow-lg shadow-red-900/30 animate-panic-border';
+        if (alert === 'warn')
+          return 'border-2 border-amber-500 bg-amber-950/30 shadow-md shadow-amber-900/20';
+        return 'border-2 border-emerald-600/80 bg-emerald-950/25 shadow-md shadow-emerald-900/15';
+      }
+
+      function badgeClasses(alert) {
+        if (alert === 'panic') return 'bg-red-600 text-white';
+        if (alert === 'warn') return 'bg-amber-500 text-slate-900';
+        return 'bg-emerald-600 text-white';
+      }
+
+      function badgeLabel(alert) {
+        if (alert === 'panic') return '¡Crítico!';
+        if (alert === 'warn') return 'Bajo stock';
+        return 'OK';
+      }
+
+      var EMAILJS_PUBLIC_KEY = 'f-wcUwimfivXTPaeN';
+      var EMAILJS_SERVICE_ID = 'service_j18bqm9';
+      var EMAILJS_TEMPLATE_ID = 'template_mjoym1u';
+      var PEDIDOS_EMAIL_DESTINO = 'jhernandez@digizent.com';
+
+      if (typeof emailjs !== 'undefined' && emailjs.init) {
+        emailjs.init(EMAILJS_PUBLIC_KEY);
+      }
+
+      var _toastExitoTimer = null;
+      function mostrarAlertaExitoEmail() {
+        var el = document.getElementById('toast-email-success');
+        if (!el) return;
+        el.classList.remove('hidden');
+        if (_toastExitoTimer) clearTimeout(_toastExitoTimer);
+        _toastExitoTimer = setTimeout(function () {
+          el.classList.add('hidden');
+        }, 4000);
+      }
+
+      function enviarEmail(producto, cantidad) {
+        if (typeof emailjs === 'undefined' || !emailjs.send) {
+          return Promise.reject(new Error('EmailJS no está cargado'));
+        }
+        var c = String(cantidad);
+        return emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, {
+          producto: producto,
+          cantidad: c,
+          to_email: PEDIDOS_EMAIL_DESTINO,
+          user_email: PEDIDOS_EMAIL_DESTINO,
+          message:
+            'Hola, necesitamos resurtir ' +
+            producto +
+            '. Actualmente nos quedan solo ' +
+            c +
+            ' unidades.',
+        });
+      }
+
+      var root = document.getElementById('cards-root');
+
+      function render() {
+        root.innerHTML = '';
+        getAllProducts().forEach(function (p) {
+          var rp = getResolvedProduct(p.id);
+          if (!rp) return;
+          var n = stocks[p.id];
+          var alert = stockAlertClass(n);
+          var shell = cardShellClasses(alert);
+
+          var article = document.createElement('article');
+          article.className =
+            'rounded-2xl p-5 ' + shell + ' transition-colors duration-200';
+          article.setAttribute('data-product-id', p.id);
+
+          var headRow = document.createElement('div');
+          headRow.className = 'flex items-start justify-between gap-3';
+
+          var title = document.createElement('h2');
+          title.className = 'text-lg font-semibold text-white leading-snug flex-1 min-w-0';
+          title.textContent = rp.name;
+
+          var headActions = document.createElement('div');
+          headActions.className = 'flex shrink-0 items-center gap-1';
+
+          var delBtn = document.createElement('button');
+          delBtn.type = 'button';
+          delBtn.className =
+            'flex h-10 w-10 items-center justify-center rounded-lg border border-[#9a6b3a]/50 bg-slate-900/60 text-[#c67d4a] hover:border-[#c67d4a] hover:bg-slate-800 hover:text-[#e8a060] active:bg-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-500/50 focus:ring-offset-2 focus:ring-offset-slate-900';
+          delBtn.setAttribute('aria-label', 'Eliminar ' + rp.name);
+          delBtn.title = 'Eliminar de la lista';
+          delBtn.innerHTML = trashIconSvg();
+          delBtn.addEventListener('click', function () {
+            deleteProduct(p.id, rp.name);
+          });
+
+          var editBtn = document.createElement('button');
+          editBtn.type = 'button';
+          editBtn.className =
+            'shrink-0 min-h-[44px] min-w-[44px] rounded-xl border border-slate-600 bg-slate-800/80 px-3 text-sm font-semibold text-amber-300 hover:bg-slate-700 focus:outline-none focus:ring-2 focus:ring-amber-400 focus:ring-offset-2 focus:ring-offset-slate-900';
+          editBtn.setAttribute('aria-label', 'Editar ' + rp.name);
+          editBtn.textContent = 'Editar';
+          editBtn.addEventListener('click', function () {
+            openProductForm('edit', p.id);
+          });
+
+          headActions.appendChild(delBtn);
+          headActions.appendChild(editBtn);
+
+          headRow.appendChild(title);
+          headRow.appendChild(headActions);
+
+          var price = document.createElement('p');
+          price.className = 'text-amber-300/90 font-medium mt-3 text-base';
+          price.textContent = 'Precio: ' + rp.priceLabel;
+
+          var badge = document.createElement('span');
+          badge.className =
+            'inline-block mt-3 px-3 py-1 rounded-full text-xs font-bold ' + badgeClasses(alert);
+          badge.textContent = badgeLabel(alert);
+
+          var stockRow = document.createElement('div');
+          stockRow.className = 'mt-5 flex flex-col gap-4';
+
+          var label = document.createElement('p');
+          label.className = 'text-slate-400 text-sm';
+          label.textContent = 'Cápsulas restantes';
+
+          var controls = document.createElement('div');
+          controls.className = 'flex items-center justify-between gap-2 sm:gap-3';
+
+          var minus = document.createElement('button');
+          minus.type = 'button';
+          minus.className =
+            'flex-1 min-h-[52px] max-w-[5rem] rounded-xl bg-slate-700 hover:bg-slate-600 active:bg-slate-500 text-white text-3xl font-light leading-none focus:outline-none focus:ring-2 focus:ring-amber-400 focus:ring-offset-2 focus:ring-offset-slate-900';
+          minus.setAttribute('aria-label', 'Restar una unidad');
+          minus.textContent = '−';
+
+          var countInput = document.createElement('input');
+          countInput.type = 'number';
+          countInput.min = '0';
+          countInput.step = '1';
+          countInput.value = String(n);
+          countInput.setAttribute('inputmode', 'numeric');
+          countInput.setAttribute('aria-label', 'Cantidad de cápsulas');
+          countInput.className =
+            'caps-stock-input w-full min-w-0 max-w-[7.5rem] min-h-[52px] rounded-xl border border-slate-600 bg-slate-900 px-2 text-center text-3xl font-bold tabular-nums text-white focus:border-amber-500 focus:outline-none focus:ring-2 focus:ring-amber-500/40';
+
+          var plus = document.createElement('button');
+          plus.type = 'button';
+          plus.className =
+            'flex-1 min-h-[52px] max-w-[5rem] rounded-xl bg-slate-700 hover:bg-slate-600 active:bg-slate-500 text-white text-3xl font-light leading-none focus:outline-none focus:ring-2 focus:ring-amber-400 focus:ring-offset-2 focus:ring-offset-slate-900';
+          plus.setAttribute('aria-label', 'Sumar una unidad');
+          plus.textContent = '+';
+
+          function commitStockFromInput() {
+            var v = parseInt(String(countInput.value), 10);
+            if (isNaN(v) || v < 0) v = 0;
+            stocks[p.id] = v;
+            countInput.value = String(v);
+            saveState();
+            render();
+          }
+
+          function update(delta) {
+            var next = Math.max(0, stocks[p.id] + delta);
+            stocks[p.id] = next;
+            saveState();
+            render();
+          }
+
+          minus.addEventListener('click', function () {
+            update(-1);
+          });
+          plus.addEventListener('click', function () {
+            update(1);
+          });
+
+          countInput.addEventListener('change', commitStockFromInput);
+
+          controls.appendChild(minus);
+          controls.appendChild(countInput);
+          controls.appendChild(plus);
+
+          stockRow.appendChild(label);
+          stockRow.appendChild(controls);
+
+          article.appendChild(headRow);
+          article.appendChild(price);
+          article.appendChild(badge);
+          article.appendChild(stockRow);
+
+          var actionsWrap = document.createElement('div');
+          actionsWrap.className = 'mt-5 flex flex-col gap-3';
+
+          if (n <= CRITICAL_MAX) {
+            var orderBtn = document.createElement('button');
+            orderBtn.type = 'button';
+            orderBtn.className =
+              'w-full min-h-[52px] rounded-xl bg-green-600 hover:bg-green-500 active:bg-green-700 text-white font-bold text-base px-4 py-3 shadow-lg shadow-green-900/40 focus:outline-none focus:ring-2 focus:ring-green-300 focus:ring-offset-2 focus:ring-offset-slate-900';
+            orderBtn.textContent = 'Generar Pedido';
+            orderBtn.addEventListener('click', function () {
+              orderBtn.disabled = true;
+              enviarEmail(rp.name, stocks[p.id])
+                .then(function () {
+                  mostrarAlertaExitoEmail();
+                })
+                .catch(function (err) {
+                  console.error(err);
+                  window.alert(
+                    'No se pudo enviar el correo. Revisa la conexión o inténtalo de nuevo.'
+                  );
+                })
+                .finally(function () {
+                  orderBtn.disabled = false;
+                });
+            });
+            actionsWrap.appendChild(orderBtn);
+          }
+
+          var amazonUrl = rp.amazonUrl ? normalizeAmazonUrl(rp.amazonUrl) : '';
+          var amazonBtn = document.createElement('button');
+          amazonBtn.type = 'button';
+          amazonBtn.className =
+            'flex w-full min-h-[52px] items-center justify-center gap-2 rounded-xl border-2 px-4 py-3 text-base font-bold focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-slate-900 ';
+          if (amazonUrl) {
+            amazonBtn.className +=
+              'border-orange-400/70 bg-orange-500/15 text-orange-100 hover:bg-orange-500/25 active:bg-orange-500/30 focus:ring-orange-400';
+            amazonBtn.addEventListener('click', function () {
+              window.open(amazonUrl, '_blank', 'noopener,noreferrer');
+            });
+          } else {
+            amazonBtn.className +=
+              'cursor-not-allowed border-slate-600 bg-slate-800/50 text-slate-500 focus:ring-slate-500';
+            amazonBtn.disabled = true;
+            amazonBtn.title = 'Añade el enlace de Amazon con Editar o al crear el sabor';
+          }
+          amazonBtn.setAttribute('aria-label', 'Abrir en Amazon');
+          amazonBtn.innerHTML = cartIconSvg() + '<span>Amazon</span>';
+
+          actionsWrap.appendChild(amazonBtn);
+          article.appendChild(actionsWrap);
+
+          root.appendChild(article);
+        });
+      }
+
+      /* Manifiesto Web App */
+      var iconSvg =
+        "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 192 192'%3E%3Crect fill='%231e293b' width='192' height='192' rx='32'/%3E%3Ctext x='96' y='120' font-size='72' text-anchor='middle'%3E☕%3C/text%3E%3C/svg%3E";
+
+      var manifest = {
+        name: 'Inventario Café — Oficina',
+        short_name: 'Café Oficina',
+        description: 'Control de inventario y pedidos de cápsulas',
+        start_url: typeof location !== 'undefined' ? location.href.split('#')[0] : './',
+        scope: typeof location !== 'undefined' ? location.href.replace(/[^/]*$/, '') : './',
+        display: 'standalone',
+        background_color: '#0f172a',
+        theme_color: '#0f172a',
+        orientation: 'portrait-primary',
+        icons: [
+          {
+            src: iconSvg,
+            sizes: '192x192',
+            type: 'image/svg+xml',
+            purpose: 'any maskable',
+          },
+        ],
+      };
+
+      var manifestEl = document.getElementById('app-manifest');
+      if (manifestEl) {
+        manifestEl.setAttribute(
+          'href',
+          'data:application/manifest+json,' + encodeURIComponent(JSON.stringify(manifest))
+        );
+      }
+
+      var btnOpenAdd = document.getElementById('btn-open-add');
+      var btnBackMain = document.getElementById('btn-back-main');
+      var formAdd = document.getElementById('form-add-product');
+      var formAddError = document.getElementById('form-add-error');
+
+      if (btnOpenAdd) {
+        btnOpenAdd.addEventListener('click', function () {
+          openProductForm('add');
+        });
+      }
+      if (btnBackMain) {
+        btnBackMain.addEventListener('click', function () {
+          showView('main');
+          if (formAddError) {
+            formAddError.classList.add('hidden');
+            formAddError.textContent = '';
+          }
+        });
+      }
+      if (formAdd) {
+        formAdd.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (formAddError) {
+            formAddError.classList.add('hidden');
+            formAddError.textContent = '';
+          }
+          var editIdEl = document.getElementById('edit-product-id');
+          var editId = editIdEl && editIdEl.value ? String(editIdEl.value).trim() : '';
+
+          var nameInput = document.getElementById('new-name');
+          var priceInput = document.getElementById('new-price');
+          var stockInput = document.getElementById('new-stock');
+          var amazonInput = document.getElementById('new-amazon');
+          var nameVal = nameInput ? String(nameInput.value).trim() : '';
+          var priceRaw = priceInput ? String(priceInput.value).trim() : '';
+          var amazonRaw = amazonInput ? String(amazonInput.value).trim() : '';
+
+          if (!nameVal) {
+            if (formAddError) {
+              formAddError.textContent = 'Escribe el nombre del producto.';
+              formAddError.classList.remove('hidden');
+            }
+            return;
+          }
+          if (!priceRaw) {
+            if (formAddError) {
+              formAddError.textContent = 'Escribe el precio.';
+              formAddError.classList.remove('hidden');
+            }
+            return;
+          }
+          var priceLabel = normalizePriceLabel(priceRaw);
+          if (!priceLabel || priceLabel === '$') {
+            if (formAddError) {
+              formAddError.textContent = 'El precio no es válido.';
+              formAddError.classList.remove('hidden');
+            }
+            return;
+          }
+
+          if (editId) {
+            saveProductFields(editId, nameVal, priceLabel, amazonRaw);
+            showView('main');
+            render();
+            return;
+          }
+
+          var stockVal = stockInput ? parseInt(String(stockInput.value), 10) : NaN;
+          if (isNaN(stockVal) || stockVal < 0) {
+            if (formAddError) {
+              formAddError.textContent = 'El stock inicial debe ser 0 o mayor.';
+              formAddError.classList.remove('hidden');
+            }
+            return;
+          }
+
+          var newProduct = {
+            id: generateCustomId(),
+            name: nameVal,
+            priceLabel: priceLabel,
+            amazonUrl: normalizeAmazonUrl(amazonRaw),
+          };
+          customProducts.push(newProduct);
+          stocks[newProduct.id] = stockVal;
+          saveState();
+          formAdd.reset();
+          var stockEl = document.getElementById('new-stock');
+          if (stockEl) stockEl.value = '30';
+          if (editIdEl) editIdEl.value = '';
+          showView('main');
+          render();
+        });
+      }
+
+      render();
+    })();
+  </script>
+</body>
+</html>
